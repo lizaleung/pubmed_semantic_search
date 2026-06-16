@@ -19,6 +19,7 @@ import json
 import os
 import time
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 
 from Bio import Entrez
 
@@ -29,11 +30,20 @@ from .models import Article
 _INTERVAL_NO_KEY = 0.34
 _INTERVAL_WITH_KEY = 0.11
 
+# Retry policy for transient NCBI failures (rate limiting, 5xx, network blips).
+_MAX_RETRIES = 3
+_BACKOFF_BASE = 0.5  # seconds; doubled each attempt
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
 _last_request_time = 0.0
 
 
 class EntrezConfigError(RuntimeError):
     """Raised when required NCBI configuration is missing."""
+
+
+class EntrezNetworkError(RuntimeError):
+    """Raised when an Entrez request keeps failing after all retries."""
 
 
 def _configure_entrez() -> tuple[str, str | None]:
@@ -66,15 +76,47 @@ def _rate_limit() -> None:
     _last_request_time = time.monotonic()
 
 
+def _is_retryable(exc: Exception) -> bool:
+    if isinstance(exc, HTTPError):
+        return exc.code in _RETRYABLE_STATUS
+    return isinstance(exc, URLError)
+
+
+def _entrez_call(func, **kwargs):
+    """Run an Entrez function with rate limiting, retries, and parse the result.
+
+    Opens the handle, reads/parses it with ``Entrez.read``, and closes it.
+    Transient failures (HTTP 429/5xx, network errors) are retried with
+    exponential backoff; persistent ones raise :class:`EntrezNetworkError`.
+    """
+    last_exc: Exception | None = None
+    for attempt in range(_MAX_RETRIES + 1):
+        _rate_limit()
+        try:
+            handle = func(**kwargs)
+            try:
+                return Entrez.read(handle)
+            finally:
+                handle.close()
+        except (HTTPError, URLError) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES and _is_retryable(exc):
+                time.sleep(_BACKOFF_BASE * (2**attempt))
+                continue
+            raise EntrezNetworkError(
+                f"Entrez request failed after {attempt + 1} attempt(s): {exc}"
+            ) from exc
+    raise EntrezNetworkError(  # pragma: no cover - loop always returns/raises
+        f"Entrez request failed: {last_exc}"
+    )
+
+
 def search_pubmed(query: str, max_results: int = 100) -> list[str]:
     """Return a list of PMIDs matching ``query`` (most relevant first)."""
     _configure_entrez()
-    _rate_limit()
-    handle = Entrez.esearch(db="pubmed", term=query, retmax=max_results, sort="relevance")
-    try:
-        record = Entrez.read(handle)
-    finally:
-        handle.close()
+    record = _entrez_call(
+        Entrez.esearch, db="pubmed", term=query, retmax=max_results, sort="relevance"
+    )
     return [str(pmid) for pmid in record.get("IdList", [])]
 
 
@@ -157,14 +199,13 @@ def fetch_articles(pmids: list[str], batch_size: int = 200) -> list[Article]:
     articles: list[Article] = []
     for start in range(0, len(pmids), batch_size):
         batch = pmids[start : start + batch_size]
-        _rate_limit()
-        handle = Entrez.efetch(
-            db="pubmed", id=",".join(batch), rettype="abstract", retmode="xml"
+        records = _entrez_call(
+            Entrez.efetch,
+            db="pubmed",
+            id=",".join(batch),
+            rettype="abstract",
+            retmode="xml",
         )
-        try:
-            records = Entrez.read(handle)
-        finally:
-            handle.close()
         for rec in records.get("PubmedArticle", []):
             parsed = _parse_article(rec)
             if parsed is not None:

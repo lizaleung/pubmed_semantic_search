@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Semantic + hybrid search over PubMed abstracts using a biomedical embedding model and real NCBI Entrez integration."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 authors = [{ name = "Liza Leung", email = "liza.c.s.leung@gmail.com" }]
 keywords = ["pubmed", "semantic-search", "embeddings", "biomedical", "faiss", "bm25", "rrf"]
 classifiers = [

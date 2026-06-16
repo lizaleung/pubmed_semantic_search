@@ -112,6 +112,8 @@ afterthought:
   request instead of one call per PMID.
 - **Cached.** `search_and_fetch` caches results to `data/` keyed by a hash of
   the query, so re-runs never re-hit NCBI.
+- **Resilient.** Transient failures (HTTP 429/5xx, network blips) are retried
+  with exponential backoff; persistent ones raise `EntrezNetworkError`.
 
 ## Scope & limitations
 

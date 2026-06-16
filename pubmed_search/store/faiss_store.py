@@ -22,7 +22,9 @@ _SIDECAR_FILE = "mapping.json"
 
 
 def _to_2d_float32(vectors: np.ndarray) -> np.ndarray:
-    arr = np.asarray(vectors, dtype="float32")
+    # Always copy: we normalize in place below, and must never mutate the
+    # caller's array (np.asarray would alias an already-float32 input).
+    arr = np.array(vectors, dtype="float32", copy=True)
     if arr.ndim == 1:
         arr = arr.reshape(1, -1)
     return np.ascontiguousarray(arr)

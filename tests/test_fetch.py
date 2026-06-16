@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 from unittest.mock import MagicMock
+from urllib.error import HTTPError, URLError
 
 import pytest
 
 from pubmed_search import fetch
 from pubmed_search.fetch import (
     EntrezConfigError,
+    EntrezNetworkError,
     fetch_articles,
+    search_and_fetch,
     search_pubmed,
 )
+from pubmed_search.models import Article
 
 
 @pytest.fixture(autouse=True)
@@ -106,3 +110,144 @@ def test_fetch_empty_pmids_skips_network(monkeypatch):
     monkeypatch.setattr(fetch.Entrez, "efetch", efetch)
     assert fetch_articles([]) == []
     efetch.assert_not_called()
+
+
+# --- caching (#4) -----------------------------------------------------------
+
+
+def test_search_and_fetch_caches_and_avoids_refetch(monkeypatch, tmp_path):
+    monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
+    search_calls = {"n": 0}
+    fetch_calls = {"n": 0}
+
+    def fake_search(query, max_results=100):
+        search_calls["n"] += 1
+        return ["1", "2"]
+
+    def fake_fetch(pmids, batch_size=200):
+        fetch_calls["n"] += 1
+        return [Article(pmid=p, title=f"Title {p}", abstract=f"Body {p}") for p in pmids]
+
+    monkeypatch.setattr(fetch, "search_pubmed", fake_search)
+    monkeypatch.setattr(fetch, "fetch_articles", fake_fetch)
+
+    first = search_and_fetch("cancer", max_results=2, cache_dir=tmp_path)
+    second = search_and_fetch("cancer", max_results=2, cache_dir=tmp_path)
+
+    # Network functions are hit exactly once; the second call reads the cache.
+    assert search_calls["n"] == 1
+    assert fetch_calls["n"] == 1
+    assert [a.pmid for a in first] == [a.pmid for a in second] == ["1", "2"]
+    assert first[0].abstract == second[0].abstract
+    assert list(tmp_path.glob("articles_*.json"))  # cache file written
+
+
+def test_search_and_fetch_no_cache_always_refetches(monkeypatch, tmp_path):
+    monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
+    search_calls = {"n": 0}
+
+    monkeypatch.setattr(fetch, "search_pubmed",
+                        lambda q, max_results=100: (search_calls.__setitem__("n", search_calls["n"] + 1) or ["1"]))
+    monkeypatch.setattr(fetch, "fetch_articles",
+                        lambda pmids, batch_size=200: [Article(pmid=p, title="t") for p in pmids])
+
+    search_and_fetch("x", max_results=1, cache_dir=tmp_path, use_cache=False)
+    search_and_fetch("x", max_results=1, cache_dir=tmp_path, use_cache=False)
+    assert search_calls["n"] == 2
+
+
+# --- parser branches (#5) ---------------------------------------------------
+
+
+def test_parse_structured_abstract_and_medline_date():
+    rec = {
+        "MedlineCitation": {
+            "PMID": "9",
+            "Article": {
+                "ArticleTitle": "A structured study",
+                # Structured abstracts arrive as multiple AbstractText segments.
+                "Abstract": {"AbstractText": ["Background: x.", "Results: y."]},
+                "Journal": {
+                    "Title": "J Test",
+                    # No Year -> must fall back to free-text MedlineDate.
+                    "JournalIssue": {"PubDate": {"MedlineDate": "2019 Jan-Feb"}},
+                },
+            },
+        }
+    }
+    article = fetch._parse_article(rec)
+    assert article.abstract == "Background: x. Results: y."
+    assert article.year == 2019
+
+
+def test_parse_missing_abstract_and_collective_author():
+    rec = {
+        "MedlineCitation": {
+            "PMID": "10",
+            "Article": {
+                "ArticleTitle": "No abstract here",
+                "AuthorList": [{"CollectiveName": "The Genome Consortium"}],
+                "Journal": {"JournalIssue": {"PubDate": {"Year": "2020"}}},
+            },
+        }
+    }
+    article = fetch._parse_article(rec)
+    assert article.abstract == ""
+    assert article.authors == ["The Genome Consortium"]
+    assert article.year == 2020
+    assert article.journal is None
+
+
+def test_parse_returns_none_for_malformed_record():
+    assert fetch._parse_article({"MedlineCitation": {}}) is None
+    assert fetch._parse_article({}) is None
+
+
+# --- retry/backoff (#2) -----------------------------------------------------
+
+
+def test_retries_transient_error_then_succeeds(monkeypatch):
+    monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
+    attempts = {"n": 0}
+
+    def flaky_esearch(**kwargs):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise URLError("temporary network glitch")
+        return MagicMock()
+
+    monkeypatch.setattr(fetch.Entrez, "esearch", flaky_esearch)
+    monkeypatch.setattr(fetch.Entrez, "read", lambda h: {"IdList": ["1"]})
+
+    assert search_pubmed("q") == ["1"]
+    assert attempts["n"] == 2  # one failure, one success
+
+
+def test_non_retryable_http_error_raises_immediately(monkeypatch):
+    monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
+    attempts = {"n": 0}
+
+    def bad_request(**kwargs):
+        attempts["n"] += 1
+        raise HTTPError("url", 400, "Bad Request", hdrs=None, fp=None)
+
+    monkeypatch.setattr(fetch.Entrez, "esearch", bad_request)
+
+    with pytest.raises(EntrezNetworkError):
+        search_pubmed("q")
+    assert attempts["n"] == 1  # 400 is not retried
+
+
+def test_gives_up_after_max_retries(monkeypatch):
+    monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
+    attempts = {"n": 0}
+
+    def always_503(**kwargs):
+        attempts["n"] += 1
+        raise HTTPError("url", 503, "Service Unavailable", hdrs=None, fp=None)
+
+    monkeypatch.setattr(fetch.Entrez, "esearch", always_503)
+
+    with pytest.raises(EntrezNetworkError):
+        search_pubmed("q")
+    assert attempts["n"] == fetch._MAX_RETRIES + 1
