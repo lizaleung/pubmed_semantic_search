@@ -26,6 +26,10 @@ pubmed-search search "Cas9 SpCas9 specificity" --k 5 --alpha 0.3
 pubmed-search stats
 ```
 
+By default the cache and index live in `./data`. Override with `--data-dir PATH`
+(on any subcommand) or the `PUBMED_SEARCH_DATA` environment variable. Large
+queries are paginated automatically to respect NCBI's per-request limits.
+
 ## Quickstart (library)
 
 ```python

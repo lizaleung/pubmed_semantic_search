@@ -35,6 +35,9 @@ _MAX_RETRIES = 3
 _BACKOFF_BASE = 0.5  # seconds; doubled each attempt
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
+# Max PMIDs returned per esearch call; larger requests are paginated.
+_ESEARCH_PAGE = 9999
+
 _last_request_time = 0.0
 
 
@@ -112,12 +115,32 @@ def _entrez_call(func, **kwargs):
 
 
 def search_pubmed(query: str, max_results: int = 100) -> list[str]:
-    """Return a list of PMIDs matching ``query`` (most relevant first)."""
+    """Return up to ``max_results`` PMIDs matching ``query`` (most relevant first).
+
+    Requests larger than a single esearch page are paginated with ``retstart``.
+    """
     _configure_entrez()
-    record = _entrez_call(
-        Entrez.esearch, db="pubmed", term=query, retmax=max_results, sort="relevance"
-    )
-    return [str(pmid) for pmid in record.get("IdList", [])]
+    pmids: list[str] = []
+    retstart = 0
+    while len(pmids) < max_results:
+        want = min(_ESEARCH_PAGE, max_results - len(pmids))
+        record = _entrez_call(
+            Entrez.esearch,
+            db="pubmed",
+            term=query,
+            retmax=want,
+            retstart=retstart,
+            sort="relevance",
+        )
+        ids = [str(pmid) for pmid in record.get("IdList", [])]
+        if not ids:
+            break
+        pmids.extend(ids)
+        retstart += len(ids)
+        total = int(record.get("Count", 0) or 0)
+        if len(ids) < want or retstart >= total:
+            break
+    return pmids[:max_results]
 
 
 def _as_text(value) -> str:
@@ -214,7 +237,7 @@ def fetch_articles(pmids: list[str], batch_size: int = 200) -> list[Article]:
 
 
 def _cache_key(query: str, max_results: int) -> str:
-    raw = f"{query.strip().lower()}|{max_results}".encode("utf-8")
+    raw = f"{query.strip().lower()}|{max_results}".encode()
     return hashlib.sha256(raw).hexdigest()[:16]
 
 

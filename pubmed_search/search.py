@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from .bm25 import BM25Index
 from .embed import BiomedEmbedder

@@ -9,7 +9,7 @@ part of the test suite. Set your email first:
 
 from __future__ import annotations
 
-from pubmed_search import BM25Index, BiomedEmbedder, FAISSStore, SemanticSearch
+from pubmed_search import BiomedEmbedder, BM25Index, FAISSStore, SemanticSearch
 from pubmed_search.fetch import search_and_fetch
 
 

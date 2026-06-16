@@ -146,10 +146,15 @@ def test_search_and_fetch_no_cache_always_refetches(monkeypatch, tmp_path):
     monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
     search_calls = {"n": 0}
 
-    monkeypatch.setattr(fetch, "search_pubmed",
-                        lambda q, max_results=100: (search_calls.__setitem__("n", search_calls["n"] + 1) or ["1"]))
-    monkeypatch.setattr(fetch, "fetch_articles",
-                        lambda pmids, batch_size=200: [Article(pmid=p, title="t") for p in pmids])
+    def fake_search(query, max_results=100):
+        search_calls["n"] += 1
+        return ["1"]
+
+    monkeypatch.setattr(fetch, "search_pubmed", fake_search)
+    monkeypatch.setattr(
+        fetch, "fetch_articles",
+        lambda pmids, batch_size=200: [Article(pmid=p, title="t") for p in pmids],
+    )
 
     search_and_fetch("x", max_results=1, cache_dir=tmp_path, use_cache=False)
     search_and_fetch("x", max_results=1, cache_dir=tmp_path, use_cache=False)
@@ -251,3 +256,44 @@ def test_gives_up_after_max_retries(monkeypatch):
     with pytest.raises(EntrezNetworkError):
         search_pubmed("q")
     assert attempts["n"] == fetch._MAX_RETRIES + 1
+
+
+# --- pagination (#10) -------------------------------------------------------
+
+
+def test_search_paginates_across_pages(monkeypatch):
+    monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
+    monkeypatch.setattr(fetch, "_ESEARCH_PAGE", 2)  # tiny pages for the test
+
+    available = [str(i) for i in range(1, 8)]  # 7 PMIDs available
+    calls: list[tuple[int, int]] = []
+
+    def fake_esearch(**kwargs):
+        calls.append((kwargs["retstart"], kwargs["retmax"]))
+        return MagicMock()
+
+    def fake_read(_handle):
+        retstart, retmax = calls[-1]
+        page = available[retstart : retstart + retmax]
+        return {"IdList": page, "Count": str(len(available))}
+
+    monkeypatch.setattr(fetch.Entrez, "esearch", fake_esearch)
+    monkeypatch.setattr(fetch.Entrez, "read", fake_read)
+
+    pmids = search_pubmed("q", max_results=5)
+
+    assert pmids == ["1", "2", "3", "4", "5"]   # capped at max_results
+    assert calls == [(0, 2), (2, 2), (4, 1)]     # three paged requests
+
+
+def test_search_stops_when_results_exhausted(monkeypatch):
+    monkeypatch.setenv("NCBI_EMAIL", "test@example.com")
+    monkeypatch.setattr(fetch, "_ESEARCH_PAGE", 100)
+
+    monkeypatch.setattr(fetch.Entrez, "esearch", lambda **k: MagicMock())
+    monkeypatch.setattr(
+        fetch.Entrez, "read", lambda h: {"IdList": ["1", "2"], "Count": "2"}
+    )
+
+    # Asked for 50 but only 2 exist -> stops after one page, no infinite loop.
+    assert search_pubmed("q", max_results=50) == ["1", "2"]

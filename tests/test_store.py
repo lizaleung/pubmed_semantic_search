@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from pubmed_search.store import FAISSStore
+pytest.importorskip("faiss")
+
+from pubmed_search.store import FAISSStore  # noqa: E402
 
 
 def _unit(vec) -> np.ndarray:

@@ -9,8 +9,8 @@ joined back to article records, and persist both files together.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 import faiss
 import numpy as np
@@ -52,7 +52,7 @@ class FAISSStore(VectorStore):
         self.index.add(arr)
         self.pmids.extend(str(i) for i in ids)
         if metadata is not None:
-            for pmid, meta in zip(ids, metadata):
+            for pmid, meta in zip(ids, metadata, strict=False):
                 self.metadata[str(pmid)] = dict(meta)
 
     def search(self, query_vec: np.ndarray, k: int) -> list[tuple[str, float]]:
@@ -63,7 +63,7 @@ class FAISSStore(VectorStore):
         k = min(k, self.index.ntotal)
         scores, idx = self.index.search(q, k)
         out: list[tuple[str, float]] = []
-        for score, row in zip(scores[0], idx[0]):
+        for score, row in zip(scores[0], idx[0], strict=False):
             if row == -1:
                 continue
             out.append((self.pmids[int(row)], float(score)))
@@ -81,7 +81,7 @@ class FAISSStore(VectorStore):
         )
 
     @classmethod
-    def load(cls, path: str) -> "FAISSStore":
+    def load(cls, path: str) -> FAISSStore:
         directory = Path(path)
         sidecar = json.loads((directory / _SIDECAR_FILE).read_text())
         store = cls(dim=sidecar["dim"])

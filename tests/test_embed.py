@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-import numpy as np
+import hashlib
 
-from pubmed_search import embed
-from pubmed_search.embed import BiomedEmbedder
+import numpy as np
+import pytest
+
+pytest.importorskip("sentence_transformers")
+
+from pubmed_search import embed  # noqa: E402
+from pubmed_search.embed import BiomedEmbedder  # noqa: E402
 
 _DIM = 8
 
@@ -23,7 +28,9 @@ class _FakeSentenceTransformer:
                batch_size=64, show_progress_bar=False):
         rows = []
         for text in texts:
-            seed = abs(hash(text)) % (2**32)
+            # hashlib (not built-in hash()) -> stable across processes/runs.
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            seed = int(digest, 16) % (2**32)
             vec = np.random.RandomState(seed).rand(_DIM).astype("float32")
             if normalize_embeddings:
                 vec = vec / np.linalg.norm(vec)

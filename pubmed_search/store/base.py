@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -30,5 +30,5 @@ class VectorStore(ABC):
 
     @classmethod
     @abstractmethod
-    def load(cls, path: str) -> "VectorStore":
+    def load(cls, path: str) -> VectorStore:
         """Load an index previously written by :meth:`save`."""

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pubmed-semantic-search"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Semantic + hybrid search over PubMed abstracts using a biomedical embedding model and real NCBI Entrez integration."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0"]
+dev = ["pytest>=7.0", "ruff>=0.4"]
 
 [project.urls]
 Homepage = "https://github.com/lizaleung/pubmed_semantic_search"
@@ -36,9 +36,19 @@ Homepage = "https://github.com/lizaleung/pubmed_semantic_search"
 [project.scripts]
 pubmed-search = "pubmed_search.cli:main"
 
+[tool.hatch.version]
+path = "pubmed_search/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["pubmed_search"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

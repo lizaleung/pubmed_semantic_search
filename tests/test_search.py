@@ -5,8 +5,12 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 
-from pubmed_search.search import SemanticSearch, reciprocal_rank_fusion
+pytest.importorskip("sentence_transformers")
+pytest.importorskip("faiss")
+
+from pubmed_search.search import SemanticSearch, reciprocal_rank_fusion  # noqa: E402
 
 
 def test_rrf_promotes_items_strong_in_both_lists():
