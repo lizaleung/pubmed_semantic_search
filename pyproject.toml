@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pubmed-semantic-search"
+version = "0.1.0"
+description = "Semantic + hybrid search over PubMed abstracts using a biomedical embedding model and real NCBI Entrez integration."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Liza Leung", email = "liza.c.s.leung@gmail.com" }]
+keywords = ["pubmed", "semantic-search", "embeddings", "biomedical", "faiss", "bm25", "rrf"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Intended Audience :: Science/Research",
+]
+dependencies = [
+    "biopython>=1.81",
+    "sentence-transformers>=2.2",
+    "faiss-cpu>=1.7",
+    "rank-bm25>=0.2.2",
+    "pydantic>=2.0",
+    "click>=8.1",
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/lizaleung/pubmed_semantic_search"
+
+[project.scripts]
+pubmed-search = "pubmed_search.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pubmed_search"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
